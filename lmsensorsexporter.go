@@ -92,18 +92,20 @@ func (e *Exporter) withCollectors(fn func(cs []prometheus.Collector)) {
 		log.Printf("[WARN] error reading sensors config: %v", err)
 	}
 
-	labels, pwmDevices, err := scanHwmonRuntime(e.opts.SysfsHwmonPath, rules)
+	rt, err := scanHwmonRuntime(e.opts.SysfsHwmonPath, rules)
 	if err != nil {
-		log.Printf("[WARN] error scanning hwmon labels/pwm: %v", err)
+		log.Printf("[WARN] error scanning hwmon runtime metrics: %v", err)
 	}
 
-	applySensorLabels(devices, labels)
+	applySensorLabels(devices, rt.Labels)
 
 	cs := []prometheus.Collector{
 		NewCurrentCollector(devices),
-		NewFanCollectorWithLabels(devices, labels),
+		NewFanCollectorWithLabels(devices, rt.Labels),
+		NewFrequencyCollector(rt.FrequencyDevices, rt.Labels),
 		NewIntrusionCollector(devices),
-		NewPWMCollector(pwmDevices, labels),
+		NewPowerCollector(rt.PowerDevices, rt.Labels),
+		NewPWMCollector(rt.PWMDevices, rt.Labels),
 		NewTemperatureCollector(devices),
 		NewVoltageCollector(devices),
 	}

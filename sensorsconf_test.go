@@ -70,14 +70,19 @@ func TestScanHwmonRuntimeAndLabelPrecedence(t *testing.T) {
 	}
 
 	files := map[string]string{
-		"name":        "nct6798\n",
-		"temp1_label": "SYSTIN\n",
-		"temp8_label": "SMBUSMASTER 0\n",
-		"fan2_label":  "KERNEL_FAN2\n",
-		"pwm2":        "127\n",
-		"pwm2_enable": "5\n",
-		"pwm2_mode":   "1\n",
-		"pwm10":       "255\n",
+		"name":           "nct6798\n",
+		"temp1_label":    "SYSTIN\n",
+		"temp8_label":    "SMBUSMASTER 0\n",
+		"fan2_label":     "KERNEL_FAN2\n",
+		"pwm2":           "127\n",
+		"pwm2_enable":    "5\n",
+		"pwm2_mode":      "1\n",
+		"pwm10":          "255\n",
+		"power1_label":   "PPT\n",
+		"power1_input":   "27531000\n",
+		"power1_average": "17596000\n",
+		"freq1_label":    "sclk\n",
+		"freq1_input":    "800000000\n",
 	}
 	for name, content := range files {
 		if err := os.WriteFile(filepath.Join(hwmonDir, name), []byte(content), 0o644); err != nil {
@@ -116,10 +121,12 @@ chip "nct6798-*"
 		t.Fatalf("loadSensorsConfRules: %v", err)
 	}
 
-	labels, pwms, err := scanHwmonRuntime(root, rules)
+	rt, err := scanHwmonRuntime(root, rules)
 	if err != nil {
 		t.Fatalf("scanHwmonRuntime: %v", err)
 	}
+	labels := rt.Labels
+	pwms := rt.PWMDevices
 
 	if got := labels.Lookup("nct6798-00", "in0"); got != "Vcore" {
 		t.Fatalf("in0 label = %q, want Vcore", got)
@@ -145,6 +152,28 @@ chip "nct6798-*"
 	}
 	if pwms[0].Channels[1].Name != "pwm10" || pwms[0].Channels[1].Raw != 255 {
 		t.Fatalf("unexpected pwm10 channel: %+v", pwms[0].Channels[1])
+	}
+
+	if len(rt.PowerDevices) != 1 || len(rt.PowerDevices[0].Channels) != 1 {
+		t.Fatalf("unexpected power scan result: %+v", rt.PowerDevices)
+	}
+	pc := rt.PowerDevices[0].Channels[0]
+	if pc.Name != "power1" || !pc.HasInput || pc.Input != 27.531 || !pc.HasAverage || pc.Average != 17.596 {
+		t.Fatalf("unexpected power1 channel: %+v", pc)
+	}
+	if labels.Lookup("nct6798-00", "power1") != "PPT" {
+		t.Fatalf("power1 label = %q, want PPT", labels.Lookup("nct6798-00", "power1"))
+	}
+
+	if len(rt.FrequencyDevices) != 1 || len(rt.FrequencyDevices[0].Channels) != 1 {
+		t.Fatalf("unexpected frequency scan result: %+v", rt.FrequencyDevices)
+	}
+	fc := rt.FrequencyDevices[0].Channels[0]
+	if fc.Name != "freq1" || fc.Hertz != 800000000 {
+		t.Fatalf("unexpected freq1 channel: %+v", fc)
+	}
+	if labels.Lookup("nct6798-00", "freq1") != "sclk" {
+		t.Fatalf("freq1 label = %q, want sclk", labels.Lookup("nct6798-00", "freq1"))
 	}
 
 	// Verify applySensorLabels enriches Voltage/Temperature/Current sensors.

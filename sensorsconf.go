@@ -50,6 +50,15 @@ type PWMDevice struct {
 	Channels []PWMChannel
 }
 
+// hwmonRuntime holds all sysfs-derived labels and additional hwmon channel
+// readings collected in a single pass over /sys/class/hwmon.
+type hwmonRuntime struct {
+	Labels           SensorLabels
+	PWMDevices       []PWMDevice
+	PowerDevices     []PowerDevice
+	FrequencyDevices []FrequencyDevice
+}
+
 type chipRule struct {
 	patterns []string
 	labels   map[string]string
@@ -297,22 +306,24 @@ func parseSensorsConfFile(path string) ([]chipRule, error) {
 }
 
 // scanHwmonRuntime scans sysfs hwmon directories to derive canonical chip names,
-// sysfs *_label values (including fan/pwm labels), and PWM channel readings,
-// using the same device naming scheme (<name>-<02d>) as mdlayher/lmsensors.
-func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []PWMDevice, error) {
+// sysfs *_label values (including fan/pwm/power/freq labels), and PWM, power,
+// and frequency channel readings using the same device naming scheme
+// (<name>-<02d>) as mdlayher/lmsensors.
+func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (*hwmonRuntime, error) {
+	rt := &hwmonRuntime{
+		Labels: make(SensorLabels),
+	}
 	if sysfsHwmonPath == "" {
-		return nil, nil, nil
+		return rt, nil
 	}
 
 	dirs, err := filepath.Glob(filepath.Join(sysfsHwmonPath, "hwmon*"))
 	if err != nil {
-		return nil, nil, err
+		return rt, err
 	}
 	sort.Strings(dirs)
 
 	counts := make(map[string]int)
-	labels := make(SensorLabels)
-	var pwmDevices []PWMDevice
 
 	for _, dir := range dirs {
 		chipPrefix, err := readTrimmedFile(filepath.Join(dir, "name"))
@@ -338,6 +349,11 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []
 
 		var pwmNums []int
 		pwmSet := make(map[int]struct{})
+		var powerNums []int
+		powerSet := make(map[int]struct{})
+		var freqNums []int
+		freqSet := make(map[int]struct{})
+
 		for _, e := range entries {
 			name := e.Name()
 			if strings.HasSuffix(name, "_label") {
@@ -352,6 +368,20 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []
 					pwmSet[n] = struct{}{}
 					pwmNums = append(pwmNums, n)
 				}
+				continue
+			}
+			if n, ok := parseIndexedAttrName(name, "power", "_input", "_average", "_cap"); ok {
+				if _, seen := powerSet[n]; !seen {
+					powerSet[n] = struct{}{}
+					powerNums = append(powerNums, n)
+				}
+				continue
+			}
+			if n, ok := parseIndexedAttrName(name, "freq", "_input"); ok {
+				if _, seen := freqSet[n]; !seen {
+					freqSet[n] = struct{}{}
+					freqNums = append(freqNums, n)
+				}
 			}
 		}
 
@@ -361,7 +391,7 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []
 			devLabels[feat] = lbl
 		}
 		if len(devLabels) > 0 {
-			labels[devName] = devLabels
+			rt.Labels[devName] = devLabels
 		}
 
 		if len(pwmNums) > 0 {
@@ -388,7 +418,57 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []
 				channels = append(channels, ch)
 			}
 			if len(channels) > 0 {
-				pwmDevices = append(pwmDevices, PWMDevice{
+				rt.PWMDevices = append(rt.PWMDevices, PWMDevice{
+					Name:     devName,
+					Channels: channels,
+				})
+			}
+		}
+
+		if len(powerNums) > 0 {
+			sort.Ints(powerNums)
+			var channels []PowerChannel
+			for _, n := range powerNums {
+				chName := fmt.Sprintf("power%d", n)
+				ch := PowerChannel{Name: chName}
+				if raw, err := readInt64File(filepath.Join(dir, chName+"_input")); err == nil {
+					ch.Input = float64(raw) / 1e6
+					ch.HasInput = true
+				}
+				if raw, err := readInt64File(filepath.Join(dir, chName+"_average")); err == nil {
+					ch.Average = float64(raw) / 1e6
+					ch.HasAverage = true
+				}
+				if raw, err := readInt64File(filepath.Join(dir, chName+"_cap")); err == nil {
+					ch.Cap = float64(raw) / 1e6
+					ch.HasCap = true
+				}
+				if ch.HasInput || ch.HasAverage || ch.HasCap {
+					channels = append(channels, ch)
+				}
+			}
+			if len(channels) > 0 {
+				rt.PowerDevices = append(rt.PowerDevices, PowerDevice{
+					Name:     devName,
+					Channels: channels,
+				})
+			}
+		}
+
+		if len(freqNums) > 0 {
+			sort.Ints(freqNums)
+			var channels []FrequencyChannel
+			for _, n := range freqNums {
+				chName := fmt.Sprintf("freq%d", n)
+				if raw, err := readInt64File(filepath.Join(dir, chName+"_input")); err == nil {
+					channels = append(channels, FrequencyChannel{
+						Name:  chName,
+						Hertz: float64(raw),
+					})
+				}
+			}
+			if len(channels) > 0 {
+				rt.FrequencyDevices = append(rt.FrequencyDevices, FrequencyDevice{
 					Name:     devName,
 					Channels: channels,
 				})
@@ -396,7 +476,33 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (SensorLabels, []
 		}
 	}
 
-	return labels, pwmDevices, nil
+	return rt, nil
+}
+
+func parseIndexedAttrName(name, prefix string, suffixes ...string) (int, bool) {
+	if !strings.HasPrefix(name, prefix) {
+		return 0, false
+	}
+	rest := name[len(prefix):]
+	for _, suf := range suffixes {
+		if strings.HasSuffix(rest, suf) {
+			numStr := strings.TrimSuffix(rest, suf)
+			if len(numStr) == 0 || numStr[0] < '1' || numStr[0] > '9' {
+				return 0, false
+			}
+			for i := 0; i < len(numStr); i++ {
+				if numStr[i] < '0' || numStr[i] > '9' {
+					return 0, false
+				}
+			}
+			n, err := strconv.Atoi(numStr)
+			if err != nil || n < 1 {
+				return 0, false
+			}
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 func parsePWMInputName(name string) (int, bool) {
@@ -506,4 +612,12 @@ func readIntFile(path string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(s)
+}
+
+func readInt64File(path string) (int64, error) {
+	s, err := readTrimmedFile(path)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseInt(s, 10, 64)
 }
