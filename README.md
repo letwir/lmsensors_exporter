@@ -13,11 +13,22 @@ Available flags for `lmsensors_exporter` include:
 ```
 $ ./lmsensors_exporter -h
 Usage of ./lmsensors_exporter:
+  -sensors.config string
+        path to main libsensors configuration file (default "/etc/sensors3.conf")
+  -sensors.config-dir string
+        path to libsensors drop-in configuration directory (default "/etc/sensors.d")
+  -sysfs.hwmon string
+        path to sysfs hwmon directory (default "/sys/class/hwmon")
   -telemetry.addr string
         address for lmsensors exporter (default ":9165")
   -telemetry.path string
         URL path for surfacing collected metrics (default "/metrics")
 ```
+
+### Label & PWM Support
+
+- Reads `chip` / `label` directives from `/etc/sensors3.conf` (fallback `/etc/sensors.conf`) and `/etc/sensors.d/*` without CGO or subprocesses, surfacing resolved labels in the Prometheus `details` label across voltage, temperature, current, fan, and PWM metrics.
+- Exposes Linux hwmon PWM channels (`lmsensors_pwm_percent`, `lmsensors_pwm_raw`, `lmsensors_pwm_enable`, `lmsensors_pwm_mode`) with exact `raw * 100 / 255` percentage scaling.
   
   
   

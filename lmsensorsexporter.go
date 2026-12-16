@@ -14,6 +14,23 @@ const (
 	namespace = "lmsensors"
 )
 
+// Options configures optional sensors.conf label resolution and hwmon PWM
+// collection for Exporter.
+type Options struct {
+	ConfigFile     string
+	ConfigDir      string
+	SysfsHwmonPath string
+}
+
+// DefaultOptions returns standard Linux paths for libsensors configs and sysfs.
+func DefaultOptions() Options {
+	return Options{
+		ConfigFile:     defaultSensorsConfigFile,
+		ConfigDir:      defaultSensorsConfigDir,
+		SysfsHwmonPath: defaultSysfsHwmonPath,
+	}
+}
+
 // An Exporter is a Prometheus exporter for lmsensors metrics.
 // It wraps all lmsensors metrics collectors and provides a single global
 // exporter which can serve metrics.
@@ -21,15 +38,23 @@ const (
 // It implements the prometheus.Collector interface in order to register
 // with Prometheus.
 type Exporter struct {
-	s *lmsensors.Scanner
+	s    *lmsensors.Scanner
+	opts Options
 }
 
 var _ prometheus.Collector = &Exporter{}
 
-// New creates a new Exporter which collects metrics using the input Scanner.
+// New creates a new Exporter which collects metrics using the input Scanner
+// and default libsensors label/PWM paths.
 func New(s *lmsensors.Scanner) *Exporter {
+	return NewWithOptions(s, DefaultOptions())
+}
+
+// NewWithOptions creates a new Exporter with custom configuration and sysfs paths.
+func NewWithOptions(s *lmsensors.Scanner, opts Options) *Exporter {
 	return &Exporter{
-		s: s,
+		s:    s,
+		opts: opts,
 	}
 }
 
@@ -62,15 +87,52 @@ func (e *Exporter) withCollectors(fn func(cs []prometheus.Collector)) {
 		return
 	}
 
+	rules, err := loadSensorsConfRules(e.opts.ConfigFile, e.opts.ConfigDir)
+	if err != nil {
+		log.Printf("[WARN] error reading sensors config: %v", err)
+	}
+
+	labels, pwmDevices, err := scanHwmonRuntime(e.opts.SysfsHwmonPath, rules)
+	if err != nil {
+		log.Printf("[WARN] error scanning hwmon labels/pwm: %v", err)
+	}
+
+	applySensorLabels(devices, labels)
+
 	cs := []prometheus.Collector{
 		NewCurrentCollector(devices),
-		NewFanCollector(devices),
+		NewFanCollectorWithLabels(devices, labels),
 		NewIntrusionCollector(devices),
+		NewPWMCollector(pwmDevices, labels),
 		NewTemperatureCollector(devices),
 		NewVoltageCollector(devices),
 	}
 
 	fn(cs)
+}
+
+func applySensorLabels(devices []*lmsensors.Device, labels SensorLabels) {
+	if len(labels) == 0 {
+		return
+	}
+	for _, d := range devices {
+		for _, s := range d.Sensors {
+			switch sensor := s.(type) {
+			case *lmsensors.CurrentSensor:
+				if lbl := labels.Lookup(d.Name, sensor.Name); lbl != "" {
+					sensor.Label = lbl
+				}
+			case *lmsensors.TemperatureSensor:
+				if lbl := labels.Lookup(d.Name, sensor.Name); lbl != "" {
+					sensor.Label = lbl
+				}
+			case *lmsensors.VoltageSensor:
+				if lbl := labels.Lookup(d.Name, sensor.Name); lbl != "" {
+					sensor.Label = lbl
+				}
+			}
+		}
+	}
 }
 
 // boolFloat64 converts a boolean into a float64 with a value of 1.0 if true, and

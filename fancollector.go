@@ -12,22 +12,29 @@ type FanCollector struct {
 	Alarm *prometheus.Desc
 
 	devices []*lmsensors.Device
+	labels  SensorLabels
 }
 
 var _ prometheus.Collector = &FanCollector{}
 
 // NewFanCollector creates a new FanCollector.
 func NewFanCollector(devices []*lmsensors.Device) *FanCollector {
+	return NewFanCollectorWithLabels(devices, nil)
+}
+
+// NewFanCollectorWithLabels creates a new FanCollector with resolved sensor labels.
+func NewFanCollectorWithLabels(devices []*lmsensors.Device, sensorLabels SensorLabels) *FanCollector {
 	const (
 		subsystem = "fan"
 	)
 
 	var (
-		labels = []string{"device", "sensor"}
+		labels = []string{"device", "sensor", "details"}
 	)
 
 	return &FanCollector{
 		devices: devices,
+		labels:  sensorLabels,
 
 		RPM: prometheus.NewDesc(
 			prometheus.BuildFQName(namespace, subsystem, "rpm"),
@@ -70,6 +77,7 @@ func (c *FanCollector) Collect(ch chan<- prometheus.Metric) {
 			labels := []string{
 				d.Name,
 				fs.Name,
+				c.labels.Lookup(d.Name, fs.Name),
 			}
 
 			ch <- prometheus.MustNewConstMetric(

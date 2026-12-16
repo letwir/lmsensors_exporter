@@ -17,8 +17,6 @@ github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0
 github.com/kylelemons/godebug v1.1.0/go.mod h1:9/0rRGxNHcop5bhtWyNeEfOS8JIWk580+fNqagV/RAw=
 github.com/mdlayher/lmsensors v0.0.0-20161014185602-a2b39d81fa73 h1:4p4aRjo1kIVQdVRAwAJBntHHU9aSNa9zSXqYiaDoxVk=
 github.com/mdlayher/lmsensors v0.0.0-20161014185602-a2b39d81fa73/go.mod h1:5Mt94TV2Iz6BU3pD7GUOI1Gf7hGsG74mIiO68MFIqJs=
-github.com/mdlayher/lmsensors_exporter v0.0.0-20161014190655-fcf496f026d0 h1:qxH85WzY3RYF/OPOFvjwzwNAt/n8ulnzWUBi27JFRtE=
-github.com/mdlayher/lmsensors_exporter v0.0.0-20161014190655-fcf496f026d0/go.mod h1:1dZrPBprGENRk5cR8qnGQBSvlaKSlYkIuIB3iSxugpg=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=

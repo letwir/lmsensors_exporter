@@ -11,6 +11,7 @@ func TestFanCollector(t *testing.T) {
 	tests := []struct {
 		name    string
 		devices []*lmsensors.Device
+		labels  SensorLabels
 		match   []string
 		noMatch []string
 	}{
@@ -25,7 +26,7 @@ func TestFanCollector(t *testing.T) {
 			},
 		},
 		{
-			name: "one device, one sensor",
+			name: "one device, one sensor, no label",
 			devices: []*lmsensors.Device{{
 				Name: "it8728-00",
 				Sensors: []lmsensors.Sensor{
@@ -36,12 +37,12 @@ func TestFanCollector(t *testing.T) {
 				},
 			}},
 			match: []string{
-				`lmsensors_fan_alarm{device="it8728-00",sensor="fan1"} 0`,
-				`lmsensors_fan_rpm{device="it8728-00",sensor="fan1"} 1000`,
+				`lmsensors_fan_alarm{details="",device="it8728-00",sensor="fan1"} 0`,
+				`lmsensors_fan_rpm{details="",device="it8728-00",sensor="fan1"} 1000`,
 			},
 		},
 		{
-			name: "two devices, multiple sensors",
+			name: "two devices, multiple sensors with resolved details labels",
 			devices: []*lmsensors.Device{
 				{
 					Name: "it8728-00",
@@ -64,20 +65,23 @@ func TestFanCollector(t *testing.T) {
 							Name:  "fan1",
 							Input: 998,
 						},
-						&lmsensors.IntrusionSensor{
-							Name:  "intrusion0",
-							Alarm: true,
-						},
+						&lmsensors.IntrusionSensor{},
 					},
 				},
 			},
+			labels: SensorLabels{
+				"it8728-00": {
+					"fan1": "CPU_FAN1",
+					"fan2": "CHA_FAN1/WP",
+				},
+			},
 			match: []string{
-				`lmsensors_fan_alarm{device="it8728-00",sensor="fan1"} 0`,
-				`lmsensors_fan_alarm{device="it8728-00",sensor="fan2"} 1`,
-				`lmsensors_fan_alarm{device="it8728-01",sensor="fan1"} 0`,
-				`lmsensors_fan_rpm{device="it8728-00",sensor="fan1"} 1010`,
-				`lmsensors_fan_rpm{device="it8728-00",sensor="fan2"} 0`,
-				`lmsensors_fan_rpm{device="it8728-01",sensor="fan1"} 998`,
+				`lmsensors_fan_alarm{details="CPU_FAN1",device="it8728-00",sensor="fan1"} 0`,
+				`lmsensors_fan_alarm{details="CHA_FAN1/WP",device="it8728-00",sensor="fan2"} 1`,
+				`lmsensors_fan_alarm{details="",device="it8728-01",sensor="fan1"} 0`,
+				`lmsensors_fan_rpm{details="CPU_FAN1",device="it8728-00",sensor="fan1"} 1010`,
+				`lmsensors_fan_rpm{details="CHA_FAN1/WP",device="it8728-00",sensor="fan2"} 0`,
+				`lmsensors_fan_rpm{details="",device="it8728-01",sensor="fan1"} 998`,
 			},
 			noMatch: []string{
 				`lmsensors_intrusion_alarm`,
@@ -87,22 +91,18 @@ func TestFanCollector(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := testCollector(t, NewFanCollector(tt.devices))
+			out := testCollector(t, NewFanCollectorWithLabels(tt.devices, tt.labels))
 
 			for _, m := range tt.match {
-				t.Run("match/"+m, func(t *testing.T) {
-					if !strings.Contains(got, m) {
-						t.Fatal("output did not contain expected metric")
-					}
-				})
+				if !strings.Contains(out, m) {
+					t.Fatalf("output did not contain expected metric:\n- want: %s\n- output:\n%s", m, out)
+				}
 			}
 
-			for _, m := range tt.noMatch {
-				t.Run("nomatch/"+m, func(t *testing.T) {
-					if strings.Contains(got, m) {
-						t.Fatal("output contains unexpected metric")
-					}
-				})
+			for _, nm := range tt.noMatch {
+				if strings.Contains(out, nm) {
+					t.Fatalf("output contained unexpected metric:\n- unwanted: %s", nm)
+				}
 			}
 		})
 	}

@@ -1,10 +1,9 @@
-module cmd/lmsensors_exporter/main.go
+module github.com/letwir/lmsensors_exporter
 
 go 1.25.0
 
 require (
 	github.com/mdlayher/lmsensors v0.0.0-20161014185602-a2b39d81fa73
-	github.com/mdlayher/lmsensors_exporter v0.0.0-20161014190655-fcf496f026d0
 	github.com/prometheus/client_golang v1.23.2
 )
 
