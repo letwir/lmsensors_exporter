@@ -27,8 +27,12 @@ Usage of ./lmsensors_exporter:
 
 ### Label & PWM Support
 
-- Reads `chip` / `label` directives from `/etc/sensors3.conf` (fallback `/etc/sensors.conf`) and `/etc/sensors.d/*` without CGO or subprocesses, surfacing resolved labels in the Prometheus `details` label across voltage, temperature, current, fan, and PWM metrics.
-- Exposes Linux hwmon PWM channels (`lmsensors_pwm_percent`, `lmsensors_pwm_raw`, `lmsensors_pwm_enable`, `lmsensors_pwm_mode`) with exact `raw * 100 / 255` percentage scaling.
+- Reads `chip` / `label` directives from `/etc/sensors3.conf` (fallback `/etc/sensors.conf`) and `/etc/sensors.d/*` without CGO or subprocesses, surfacing resolved labels in the Prometheus `details` label across voltage, temperature, current, fan, power, frequency, and PWM metrics.
+- Exposes Linux hwmon PWM channels (`lmsensors_pwm_percent`, `lmsensors_pwm_raw`, `lmsensors_pwm_enable`, `lmsensors_pwm_mode`) with exact `raw * 100 / 255` percentage scaling, plus hwmon power (`lmsensors_power_*_watts`) and frequency (`lmsensors_frequency_hertz`) collectors.
+
+### Grafana Dashboard
+
+A ready-to-import Grafana dashboard (Prometheus & VictoriaMetrics compatible) covering all collectors—including PWM mode/duty, compute power, device frequencies, and SFP+ optical DDM (dBm)—is available in [`dashboard/lmsensors-exporter.json`](dashboard/lmsensors-exporter.json) (see [`dashboard/README.md`](dashboard/README.md)).
   
   
   
