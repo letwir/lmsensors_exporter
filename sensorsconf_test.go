@@ -60,6 +60,18 @@ func TestFormatCanonicalChipName(t *testing.T) {
 				tt.prefix, tt.subsys, tt.devBase, got, tt.want)
 		}
 	}
+
+	acpitzCands := buildChipCandidates(t.TempDir(), "acpitz", "acpitz-00")
+	foundAcpi := false
+	for _, c := range acpitzCands {
+		if c == "acpitz-acpi-0" {
+			foundAcpi = true
+			break
+		}
+	}
+	if !foundAcpi {
+		t.Fatalf("buildChipCandidates for acpitz missing acpitz-acpi-0: %v", acpitzCands)
+	}
 }
 
 func TestScanHwmonRuntimeAndLabelPrecedence(t *testing.T) {

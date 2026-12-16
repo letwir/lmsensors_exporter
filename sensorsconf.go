@@ -527,26 +527,48 @@ func parsePWMInputName(name string) (int, bool) {
 
 // buildChipCandidates constructs candidate chip identifiers for matching
 // sensors.conf `chip "..."` statements, including canonical libsensors format
-// (e.g. "nct6798-isa-0290", "k10temp-pci-00c3") as well as the exporter device
-// name ("nct6798-00") and bare prefix ("nct6798").
+// (e.g. "nct6798-isa-0290", "k10temp-pci-00c3", "acpitz-acpi-0",
+// "mt7921_phy0-pci-0300") as well as the exporter device name ("nct6798-00")
+// and bare prefix ("nct6798").
 func buildChipCandidates(hwmonDir, prefix, devName string) []string {
 	cands := []string{devName, prefix}
 
+	if prefix == "acpitz" {
+		cands = append(cands, "acpitz-acpi-0")
+	}
+
 	devPath, err := filepath.EvalSymlinks(filepath.Join(hwmonDir, "device"))
 	if err != nil {
-		cands = append(cands, fmt.Sprintf("%s-virtual-0", prefix))
-		return cands
+		// Some thermal_zone hwmon nodes (e.g. acpitz) have no device symlink.
+		if realHwmon, rErr := filepath.EvalSymlinks(hwmonDir); rErr == nil {
+			devPath = filepath.Dir(realHwmon)
+		} else {
+			cands = append(cands, fmt.Sprintf("%s-virtual-0", prefix))
+			return cands
+		}
 	}
-	devBase := filepath.Base(devPath)
 
-	subsys := ""
-	if subPath, err := filepath.EvalSymlinks(filepath.Join(devPath, "subsystem")); err == nil {
-		subsys = filepath.Base(subPath)
+	// Walk up parent directories (e.g. ieee80211/phy0 -> pci/0000:03:00.0)
+	// matching libsensors lib/sysfs.c device classification.
+	cur := devPath
+	for depth := 0; depth < 4 && cur != "" && cur != "/" && cur != "."; depth++ {
+		devBase := filepath.Base(cur)
+		subsys := ""
+		if subPath, err := filepath.EvalSymlinks(filepath.Join(cur, "subsystem")); err == nil {
+			subsys = filepath.Base(subPath)
+		}
+		if canonical := formatCanonicalChipName(prefix, subsys, devBase); canonical != "" {
+			cands = append(cands, canonical)
+			return cands
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
 
-	if canonical := formatCanonicalChipName(prefix, subsys, devBase); canonical != "" {
-		cands = append(cands, canonical)
-	}
+	cands = append(cands, fmt.Sprintf("%s-virtual-0", prefix))
 	return cands
 }
 
