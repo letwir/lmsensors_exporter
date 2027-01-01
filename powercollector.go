@@ -28,6 +28,7 @@ type PowerCollector struct {
 	CapWatts     *prometheus.Desc
 
 	devices []PowerDevice
+	config  sensorConfig
 	labels  SensorLabels
 }
 
@@ -87,6 +88,9 @@ func (c *PowerCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *PowerCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, p := range d.Channels {
+			if c.config.ignored(d.Name, p.Name) {
+				continue
+			}
 			labels := []string{
 				d.Name,
 				p.Name,
@@ -94,30 +98,15 @@ func (c *PowerCollector) Collect(ch chan<- prometheus.Metric) {
 			}
 
 			if p.HasInput {
-				ch <- prometheus.MustNewConstMetric(
-					c.Watts,
-					prometheus.GaugeValue,
-					p.Input,
-					labels...,
-				)
+				c.config.measurement(ch, c.Watts, d.Name, p.Name, p.Input, labels...)
 			}
 
 			if p.HasAverage {
-				ch <- prometheus.MustNewConstMetric(
-					c.AverageWatts,
-					prometheus.GaugeValue,
-					p.Average,
-					labels...,
-				)
+				c.config.measurement(ch, c.AverageWatts, d.Name, p.Name, p.Average, labels...)
 			}
 
 			if p.HasCap {
-				ch <- prometheus.MustNewConstMetric(
-					c.CapWatts,
-					prometheus.GaugeValue,
-					p.Cap,
-					labels...,
-				)
+				c.config.measurement(ch, c.CapWatts, d.Name, p.Name, p.Cap, labels...)
 			}
 		}
 	}

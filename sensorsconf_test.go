@@ -44,6 +44,155 @@ chip "nct6798-isa-0290"
 	}
 }
 
+func TestReadSideConfigPrecedence(t *testing.T) {
+	root := t.TempDir()
+	main := filepath.Join(root, "sensors3.conf")
+	dropins := filepath.Join(root, "sensors.d")
+	if err := os.MkdirAll(dropins, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, text := range map[string]string{
+		main:                               "chip \"board-*\"\ncompute in0 @ * 2, @\nignore fan1\nlabel in0 base\n",
+		filepath.Join(dropins, "10-first"): "chip \"board-*\"\ncompute in0 @ * 3, @\nlabel in0 first\n",
+		filepath.Join(dropins, "20-last"):  "chip \"board-isa-0290\"\ncompute in0 @ * 4, @\nlabel in0 last\n",
+		filepath.Join(dropins, ".hidden"):  "chip \"board-*\"\ncompute in0 @ * 999, @\nignore in0\n",
+	} {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rules, err := loadSensorsConfRules(main, dropins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels, features := resolveChipConfig(rules, []string{"board-00", "board-isa-0290"})
+	value, err := features["in0"].compute.evaluate(1.25)
+	if err != nil || value != 5 || labels["in0"] != "last" || !features["fan1"].ignored || features["in0"].ignored {
+		t.Fatalf("wrong precedence: %v %v %+v %+v", value, err, labels, features)
+	}
+	// A subsequent scrape must resolve fresh rules, not retain removed directives.
+	if err := os.WriteFile(filepath.Join(dropins, "20-last"), []byte("chip \"other-*\"\nignore in0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules, err = loadSensorsConfRules(main, dropins)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels, features = resolveChipConfig(rules, []string{"board-00", "board-isa-0290"})
+	value, err = features["in0"].compute.evaluate(1.25)
+	if err != nil || value != 3.75 || labels["in0"] != "first" || features["in0"].ignored {
+		t.Fatalf("stale rules: %v %v %+v", value, err, features)
+	}
+}
+
+func TestPM2PM3ReadRules(t *testing.T) {
+	conf := `chip "nct6799-isa-0290"
+compute in12 @ * \
+ 6.6, @ / 6.6 # read after voltage scaling
+compute in13 @ * 3, @ / 3
+ignore fan3
+ignore pwm3
+ignore in1
+chip "nct6798-isa-0290"
+compute in4 @ * 6.6, @ / 6.6
+compute in0 @ * 2, @ / 2
+ignore in9
+ignore intrusion0
+`
+	rules, err := parseSensorsConf(strings.NewReader(conf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		chip     string
+		computed map[string]float64
+		ignored  []string
+	}{
+		{"nct6799", map[string]float64{"in12": 6.6, "in13": 3}, []string{"fan3", "pwm3", "in1"}},
+		{"nct6798", map[string]float64{"in4": 6.6, "in0": 2}, []string{"in9", "intrusion0"}},
+	} {
+		t.Run(tt.chip, func(t *testing.T) {
+			_, features := resolveChipConfig(rules, []string{tt.chip + "-00", tt.chip, tt.chip + "-isa-0290"})
+			for name, want := range tt.computed {
+				expr := features[name].compute
+				if expr == nil {
+					t.Fatalf("missing compute %s", name)
+				}
+				got, err := expr.evaluate(1)
+				if err != nil || got != want {
+					t.Fatalf("%s = %g, %v, want %g", name, got, err, want)
+				}
+			}
+			for _, name := range tt.ignored {
+				if !features[name].ignored {
+					t.Errorf("not ignored: %s", name)
+				}
+			}
+			_, wrong := resolveChipConfig(rules, []string{tt.chip + "-01", tt.chip, tt.chip + "-isa-0291"})
+			if len(wrong) != 0 {
+				t.Fatalf("exact chip leaked to different address: %+v", wrong)
+			}
+		})
+	}
+}
+
+func TestRuntimeExactChipAddress(t *testing.T) {
+	root := t.TempDir()
+	bus := filepath.Join(root, "bus", "platform")
+	if err := os.MkdirAll(bus, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, address := range []string{"nct6775.656", "nct6775.657"} {
+		hwmon := filepath.Join(root, "hwmon"+string(rune('0'+i)))
+		device := filepath.Join(root, "devices", address)
+		for _, dir := range []string{hwmon, device} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(hwmon, "name"), []byte("nct6798"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(bus, filepath.Join(device, "subsystem")); err != nil {
+			t.Skipf("fixture needs symlink permission: %v", err)
+		}
+		if err := os.Symlink(device, filepath.Join(hwmon, "device")); err != nil {
+			t.Skipf("fixture needs symlink permission: %v", err)
+		}
+	}
+	rules, err := parseSensorsConf(strings.NewReader("chip \"nct6798-isa-0290\"\ncompute in4 @*6.6, @\nignore intrusion0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := scanHwmonRuntime(root, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.Config["nct6798-00"]["in4"].compute == nil || !rt.Config.ignored("nct6798-00", "intrusion0") {
+		t.Fatalf("canonical rule did not match: %+v", rt.Config)
+	}
+	if len(rt.Config["nct6798-01"]) != 0 {
+		t.Fatalf("canonical rule leaked to other device: %+v", rt.Config)
+	}
+}
+
+func TestMalformedComputeOverridesEarlierRule(t *testing.T) {
+	for _, line := range []string{
+		"compute in0", "compute in0 @", "compute in0 @ *, @",
+		"compute in0 \"@ * 2\", @", "compute in0 @ * \\",
+		"compute in0 " + strings.Repeat(" ", maxComputeBytes) + "@, @",
+	} {
+		rules, err := parseSensorsConf(strings.NewReader("chip \"board-*\"\ncompute in0 @*2, @\n" + line + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, features := resolveChipConfig(rules, []string{"board-00"})
+		if expr := features["in0"].compute; expr == nil || expr.err == nil {
+			t.Fatalf("malformed override not retained: %q", line)
+		}
+	}
+}
+
 func TestFormatCanonicalChipName(t *testing.T) {
 	tests := []struct {
 		prefix, subsys, devBase, want string

@@ -57,21 +57,65 @@ type hwmonRuntime struct {
 	PWMDevices       []PWMDevice
 	PowerDevices     []PowerDevice
 	FrequencyDevices []FrequencyDevice
+	Config           sensorConfig
 }
 
 type chipRule struct {
 	patterns []string
 	labels   map[string]string
+	features map[string]featureConfig
 }
 
-// parseSensorsConf parses chip and label directives from a libsensors-format
-// configuration stream. Other directives (set, compute, ignore, bus) are
-// ignored safely because this exporter performs read-only telemetry.
+// parseSensorsConf parses read-side chip, label, compute and ignore directives.
+// Write expressions and set/bus directives are never executed.
 func parseSensorsConf(r io.Reader) ([]chipRule, error) {
 	scanner := bufio.NewScanner(r)
 	var rules []chipRule
 	var current *chipRule
 
+	parseStatement := func(stmt string) {
+		stmt = strings.TrimSpace(stmt)
+		tokens := tokenizeSensorsLine(stmt)
+		if len(tokens) < 2 {
+			return
+		}
+
+		switch tokens[0] {
+		case "chip":
+			rules = append(rules, chipRule{
+				patterns: append([]string(nil), tokens[1:]...),
+				labels:   make(map[string]string),
+				features: make(map[string]featureConfig),
+			})
+			current = &rules[len(rules)-1]
+		case "label":
+			if current == nil || len(tokens) < 3 {
+				return
+			}
+			current.labels[tokens[1]] = strings.Join(tokens[2:], " ")
+		case "ignore":
+			if current != nil && len(tokens) == 2 {
+				feature := current.features[tokens[1]]
+				feature.ignored = true
+				current.features[tokens[1]] = feature
+			}
+		case "compute":
+			if current == nil {
+				return
+			}
+			// Unlike labels, expression bytes must not be unquoted or normalized:
+			// otherwise invalid syntax could become a different valid expression.
+			body := strings.TrimSpace(stmt[len("compute"):])
+			read, _, hasWrite := strings.Cut(body[len(tokens[1]):], ",")
+			expr := compileCompute(read)
+			if !hasWrite {
+				expr.err = fmt.Errorf("compute requires read, write expressions")
+			}
+			feature := current.features[tokens[1]]
+			feature.compute = &expr
+			current.features[tokens[1]] = feature
+		}
+	}
 	var logical strings.Builder
 	for scanner.Scan() {
 		line := stripSensorsComment(scanner.Text())
@@ -82,34 +126,16 @@ func parseSensorsConf(r io.Reader) ([]chipRule, error) {
 			continue
 		}
 		logical.WriteString(line)
-
-		stmt := strings.TrimSpace(logical.String())
+		parseStatement(logical.String())
 		logical.Reset()
-		if stmt == "" {
-			continue
-		}
-
-		tokens := tokenizeSensorsLine(stmt)
-		if len(tokens) < 2 {
-			continue
-		}
-
-		switch tokens[0] {
-		case "chip":
-			rules = append(rules, chipRule{
-				patterns: append([]string(nil), tokens[1:]...),
-				labels:   make(map[string]string),
-			})
-			current = &rules[len(rules)-1]
-		case "label":
-			if current == nil || len(tokens) < 3 {
-				continue
-			}
-			current.labels[tokens[1]] = strings.Join(tokens[2:], " ")
-		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
+	}
+	// A dangling continuation must not discard a malformed compute override
+	// and silently expose the previous rule's value instead.
+	if logical.Len() > 0 {
+		parseStatement(logical.String())
 	}
 
 	return rules, nil
@@ -219,7 +245,13 @@ func matchChipPattern(pattern, candidate string) bool {
 }
 
 func resolveChipLabels(rules []chipRule, candidates []string) map[string]string {
+	labels, _ := resolveChipConfig(rules, candidates)
+	return labels
+}
+
+func resolveChipConfig(rules []chipRule, candidates []string) (map[string]string, map[string]featureConfig) {
 	out := make(map[string]string)
+	features := make(map[string]featureConfig)
 	for _, rule := range rules {
 		matched := false
 		for _, pat := range rule.patterns {
@@ -239,8 +271,16 @@ func resolveChipLabels(rules []chipRule, candidates []string) map[string]string 
 		for feat, lbl := range rule.labels {
 			out[feat] = lbl
 		}
+		for name, incoming := range rule.features {
+			feature := features[name]
+			feature.ignored = feature.ignored || incoming.ignored
+			if incoming.compute != nil {
+				feature.compute = incoming.compute
+			}
+			features[name] = feature
+		}
 	}
-	return out
+	return out, features
 }
 
 // loadSensorsConfRules loads libsensors configuration files in standard
@@ -312,6 +352,7 @@ func parseSensorsConfFile(path string) ([]chipRule, error) {
 func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (*hwmonRuntime, error) {
 	rt := &hwmonRuntime{
 		Labels: make(SensorLabels),
+		Config: make(sensorConfig),
 	}
 	if sysfsHwmonPath == "" {
 		return rt, nil
@@ -387,7 +428,9 @@ func scanHwmonRuntime(sysfsHwmonPath string, rules []chipRule) (*hwmonRuntime, e
 
 		// Overlay configured labels from sensors.conf / sensors.d (takes precedence
 		// over kernel *_label, matching libsensors sensors_get_label).
-		for feat, lbl := range resolveChipLabels(rules, candidates) {
+		configuredLabels, features := resolveChipConfig(rules, candidates)
+		rt.Config[devName] = features
+		for feat, lbl := range configuredLabels {
 			devLabels[feat] = lbl
 		}
 		if len(devLabels) > 0 {

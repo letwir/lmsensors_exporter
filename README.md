@@ -25,10 +25,23 @@ Usage of ./lmsensors_exporter:
         URL path for surfacing collected metrics (default "/metrics")
 ```
 
-### Label & PWM Support
+### Read-side configuration & PWM Support
 
-- Reads `chip` / `label` directives from `/etc/sensors3.conf` (fallback `/etc/sensors.conf`) and `/etc/sensors.d/*` without CGO or subprocesses, surfacing resolved labels in the Prometheus `details` label across voltage, temperature, current, fan, power, frequency, and PWM metrics.
+- Reads `chip`, `label`, `compute`, and `ignore` from `/etc/sensors3.conf` (fallback `/etc/sensors.conf`) and sorted, non-hidden `/etc/sensors.d/*` files, refreshed each scrape without CGO or subprocesses. Configured labels override kernel labels; later matching labels/compute directives override earlier ones. Resolved labels appear in the Prometheus `details` label.
 - Exposes Linux hwmon PWM channels (`lmsensors_pwm_percent`, `lmsensors_pwm_raw`, `lmsensors_pwm_enable`, `lmsensors_pwm_mode`) with exact `raw * 100 / 255` percentage scaling, plus hwmon power (`lmsensors_power_*_watts`) and frequency (`lmsensors_frequency_hertz`) collectors.
+
+`ignore` matches an exact feature name (`in1` does not hide `in10`) and suppresses **all** its series, including alarms, PWM modes, power averages/caps, frequency, and intrusion. Ignores accumulate across matching chip blocks.
+
+```conf
+chip "nct6799-isa-0290"
+    compute in12 @ * 6.6, @ / 6.6
+    compute in13 @ * 3, @ / 3
+    ignore fan3
+    ignore pwm3
+    ignore in1
+```
+
+The compute **read** expression runs once per physical measurement after unit conversion (volts, amperes, Celsius, RPM, watts, hertz), retaining fractional results. It also applies to power averages/caps, but never to alarm flags or PWM control values. Supports `@`, decimal/scientific constants, unary minus, `+ - * /`, parentheses, unary `^` (exp), and unary backtick (natural log), with normal arithmetic precedence. Expressions are limited to 4096 bytes, 256 postfix operations, and nesting depth 32. Invalid expressions or nonfinite inputs/intermediate/results log a warning and omit only the affected measurement; alarms and unrelated readings remain available. There is no uncalibrated fallback. A compute directive requires a comma; its write expression is ignored, never evaluated. `set` and other write directives are not executed: the exporter never writes sensor settings.
 
 ### Grafana Dashboard
 
@@ -58,7 +71,7 @@ yes | sudo sensors-detect
 ```
 ARCH=arm64
 # or amd64
-sudo wget https://github.com/letwir/lmsensors_exporter/releases/download/0.1.1/lmsensors_exporter-$ARCH -O /usr/local/bin/lmsensors_exporter
+sudo wget https://github.com/letwir/lmsensors_exporter/releases/download/0.1.2/lmsensors_exporter-$ARCH -O /usr/local/bin/lmsensors_exporter
 sudo chmod +x /usr/local/bin/lmsensors_exporter
 ```
 ## enable service

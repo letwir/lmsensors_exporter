@@ -12,6 +12,7 @@ type PWMCollector struct {
 	Mode    *prometheus.Desc
 
 	devices []PWMDevice
+	config  sensorConfig
 	labels  SensorLabels
 }
 
@@ -79,6 +80,9 @@ func (c *PWMCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *PWMCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, p := range d.Channels {
+			if c.config.ignored(d.Name, p.Name) {
+				continue
+			}
 			labels := []string{
 				d.Name,
 				p.Name,

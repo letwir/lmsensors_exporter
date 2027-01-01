@@ -11,6 +11,7 @@ type IntrusionCollector struct {
 	Alarm *prometheus.Desc
 
 	devices []*lmsensors.Device
+	config  sensorConfig
 }
 
 var _ prometheus.Collector = &IntrusionCollector{}
@@ -54,7 +55,7 @@ func (c *IntrusionCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, s := range d.Sensors {
 			is, ok := s.(*lmsensors.IntrusionSensor)
-			if !ok {
+			if !ok || c.config.ignored(d.Name, is.Name) {
 				continue
 			}
 

@@ -21,6 +21,7 @@ type FrequencyCollector struct {
 	Hertz *prometheus.Desc
 
 	devices []FrequencyDevice
+	config  sensorConfig
 	labels  SensorLabels
 }
 
@@ -58,18 +59,16 @@ func (c *FrequencyCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *FrequencyCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, f := range d.Channels {
+			if c.config.ignored(d.Name, f.Name) {
+				continue
+			}
 			labels := []string{
 				d.Name,
 				f.Name,
 				c.labels.Lookup(d.Name, f.Name),
 			}
 
-			ch <- prometheus.MustNewConstMetric(
-				c.Hertz,
-				prometheus.GaugeValue,
-				f.Hertz,
-				labels...,
-			)
+			c.config.measurement(ch, c.Hertz, d.Name, f.Name, f.Hertz, labels...)
 		}
 	}
 }

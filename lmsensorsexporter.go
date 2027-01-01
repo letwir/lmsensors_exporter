@@ -14,7 +14,7 @@ const (
 	namespace = "lmsensors"
 )
 
-// Options configures optional sensors.conf label resolution and hwmon PWM
+// Options configures sensors.conf read-side rules and additional hwmon
 // collection for Exporter.
 type Options struct {
 	ConfigFile     string
@@ -97,20 +97,28 @@ func (e *Exporter) withCollectors(fn func(cs []prometheus.Collector)) {
 		log.Printf("[WARN] error scanning hwmon runtime metrics: %v", err)
 	}
 
+	fn(collectorsForRuntime(devices, rt))
+}
+
+func collectorsForRuntime(devices []*lmsensors.Device, rt *hwmonRuntime) []prometheus.Collector {
 	applySensorLabels(devices, rt.Labels)
-
-	cs := []prometheus.Collector{
-		NewCurrentCollector(devices),
-		NewFanCollectorWithLabels(devices, rt.Labels),
-		NewFrequencyCollector(rt.FrequencyDevices, rt.Labels),
-		NewIntrusionCollector(devices),
-		NewPowerCollector(rt.PowerDevices, rt.Labels),
-		NewPWMCollector(rt.PWMDevices, rt.Labels),
-		NewTemperatureCollector(devices),
-		NewVoltageCollector(devices),
-	}
-
-	fn(cs)
+	current := NewCurrentCollector(devices)
+	fan := NewFanCollectorWithLabels(devices, rt.Labels)
+	frequency := NewFrequencyCollector(rt.FrequencyDevices, rt.Labels)
+	intrusion := NewIntrusionCollector(devices)
+	power := NewPowerCollector(rt.PowerDevices, rt.Labels)
+	pwm := NewPWMCollector(rt.PWMDevices, rt.Labels)
+	temperature := NewTemperatureCollector(devices)
+	voltage := NewVoltageCollector(devices)
+	current.config = rt.Config
+	fan.config = rt.Config
+	frequency.config = rt.Config
+	intrusion.config = rt.Config
+	power.config = rt.Config
+	pwm.config = rt.Config
+	temperature.config = rt.Config
+	voltage.config = rt.Config
+	return []prometheus.Collector{current, fan, frequency, intrusion, power, pwm, temperature, voltage}
 }
 
 func applySensorLabels(devices []*lmsensors.Device, labels SensorLabels) {

@@ -12,6 +12,7 @@ type CurrentCollector struct {
 	Alarm   *prometheus.Desc
 
 	devices []*lmsensors.Device
+	config  sensorConfig
 }
 
 var _ prometheus.Collector = &CurrentCollector{}
@@ -63,7 +64,7 @@ func (c *CurrentCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, s := range d.Sensors {
 			cs, ok := s.(*lmsensors.CurrentSensor)
-			if !ok {
+			if !ok || c.config.ignored(d.Name, cs.Name) {
 				continue
 			}
 
@@ -73,12 +74,7 @@ func (c *CurrentCollector) Collect(ch chan<- prometheus.Metric) {
 				cs.Label,
 			}
 
-			ch <- prometheus.MustNewConstMetric(
-				c.Amperes,
-				prometheus.GaugeValue,
-				cs.Input,
-				labels...,
-			)
+			c.config.measurement(ch, c.Amperes, d.Name, cs.Name, cs.Input, labels...)
 
 			ch <- prometheus.MustNewConstMetric(
 				c.Alarm,

@@ -12,6 +12,7 @@ type FanCollector struct {
 	Alarm *prometheus.Desc
 
 	devices []*lmsensors.Device
+	config  sensorConfig
 	labels  SensorLabels
 }
 
@@ -70,7 +71,7 @@ func (c *FanCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, s := range d.Sensors {
 			fs, ok := s.(*lmsensors.FanSensor)
-			if !ok {
+			if !ok || c.config.ignored(d.Name, fs.Name) {
 				continue
 			}
 
@@ -80,12 +81,7 @@ func (c *FanCollector) Collect(ch chan<- prometheus.Metric) {
 				c.labels.Lookup(d.Name, fs.Name),
 			}
 
-			ch <- prometheus.MustNewConstMetric(
-				c.RPM,
-				prometheus.GaugeValue,
-				float64(fs.Input),
-				labels...,
-			)
+			c.config.measurement(ch, c.RPM, d.Name, fs.Name, float64(fs.Input), labels...)
 
 			ch <- prometheus.MustNewConstMetric(
 				c.Alarm,

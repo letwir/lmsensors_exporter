@@ -12,6 +12,7 @@ type VoltageCollector struct {
 	Alarm *prometheus.Desc
 
 	devices []*lmsensors.Device
+	config  sensorConfig
 }
 
 var _ prometheus.Collector = &VoltageCollector{}
@@ -63,7 +64,7 @@ func (c *VoltageCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, s := range d.Sensors {
 			vs, ok := s.(*lmsensors.VoltageSensor)
-			if !ok {
+			if !ok || c.config.ignored(d.Name, vs.Name) {
 				continue
 			}
 
@@ -73,12 +74,7 @@ func (c *VoltageCollector) Collect(ch chan<- prometheus.Metric) {
 				vs.Label,
 			}
 
-			ch <- prometheus.MustNewConstMetric(
-				c.Volts,
-				prometheus.GaugeValue,
-				vs.Input,
-				labels...,
-			)
+			c.config.measurement(ch, c.Volts, d.Name, vs.Name, vs.Input, labels...)
 
 			ch <- prometheus.MustNewConstMetric(
 				c.Alarm,

@@ -12,6 +12,7 @@ type TemperatureCollector struct {
 	Alarm          *prometheus.Desc
 
 	devices []*lmsensors.Device
+	config  sensorConfig
 }
 
 var _ prometheus.Collector = &TemperatureCollector{}
@@ -63,7 +64,7 @@ func (c *TemperatureCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, d := range c.devices {
 		for _, s := range d.Sensors {
 			ts, ok := s.(*lmsensors.TemperatureSensor)
-			if !ok {
+			if !ok || c.config.ignored(d.Name, ts.Name) {
 				continue
 			}
 
@@ -73,12 +74,7 @@ func (c *TemperatureCollector) Collect(ch chan<- prometheus.Metric) {
 				ts.Label,
 			}
 
-			ch <- prometheus.MustNewConstMetric(
-				c.DegreesCelsius,
-				prometheus.GaugeValue,
-				ts.Input,
-				labels...,
-			)
+			c.config.measurement(ch, c.DegreesCelsius, d.Name, ts.Name, ts.Input, labels...)
 
 			ch <- prometheus.MustNewConstMetric(
 				c.Alarm,
